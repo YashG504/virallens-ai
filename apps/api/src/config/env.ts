@@ -32,6 +32,7 @@ const envSchema = z.object({
   GEMINI_API_KEY: z.string().default(""),
   GEMINI_GENERATION_MODEL: z.string().min(1).default("gemini-2.5-flash"),
   GEMINI_EMBEDDING_MODEL: z.string().min(1).default("text-embedding-004"),
+  RETRIEVAL_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.7),
 });
 
 export type Env = z.infer<typeof envSchema>;
