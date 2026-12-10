@@ -65,3 +65,56 @@ export interface DocumentConflictResponse {
   error: string;
   existingDocumentId: string;
 }
+
+export interface ChatDto {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatsListResponse {
+  chats: ChatDto[];
+}
+
+export interface ChatResponse {
+  chat: ChatDto;
+}
+
+export interface CreateChatRequest {
+  title: string;
+}
+
+export interface MessageDto {
+  id: string;
+  chatId: string;
+  role: MessageRole;
+  content: string;
+  citations: MessageCitation[] | null;
+  createdAt: string;
+}
+
+export interface MessageCitation {
+  n: number;
+  documentId: string;
+  versionId: string;
+  title: string;
+  page: number | null;
+  snippet: string;
+}
+
+export interface MessagesListResponse {
+  messages: MessageDto[];
+}
+
+export interface MessageResponse {
+  message: MessageDto;
+}
+
+export interface SendMessageRequest {
+  content: string;
+}
+
+export interface SendMessageResponse {
+  message: MessageDto;
+}

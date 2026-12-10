@@ -11,7 +11,9 @@ import helmet from "helmet";
 import { env } from "./config/env.js";
 import { requireAuth } from "./middleware/auth.middleware.js";
 import { authRouter } from "./routes/auth.routes.js";
+import { chatsRouter } from "./routes/chats.routes.js";
 import { documentsRouter } from "./routes/documents.routes.js";
+import { messagesRouter } from "./routes/messages.routes.js";
 
 export function createApp(): Express {
   const app = express();
@@ -46,6 +48,9 @@ export function createApp(): Express {
   app.use(requireAuth);
 
   app.use("/documents", documentsRouter);
+
+  app.use("/chats", chatsRouter);
+  app.use("/chats", messagesRouter);
 
   app.use((_req: Request, res: Response<ApiErrorResponse>) => {
     res.status(404).json({ error: "Not found" });
