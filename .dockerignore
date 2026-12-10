@@ -1,0 +1,9 @@
+node_modules
+.git
+.env
+.env.*
+!.env.example
+.next
+dist
+uploads
+.DS_Store

@@ -1,0 +1,26 @@
+{
+  "name": "docchat",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev:db": "docker compose up -d db",
+    "dev:shared": "npm run build --workspace=@docchat/shared",
+    "dev:api": "npm run dev --workspace=@docchat/api",
+    "dev:web": "npm run dev --workspace=@docchat/web",
+    "dev": "npm run dev:db && npm run dev:shared && concurrently -n shared,api,web -c yellow,blue,green \"npm run dev --workspace=@docchat/shared\" \"npm run dev:api\" \"npm run dev:web\"",
+    "build": "npm run build --workspace=@docchat/shared && npm run build --workspace=@docchat/api && npm run build --workspace=@docchat/web",
+    "typecheck": "npm run build --workspace=@docchat/shared && npm run typecheck --workspace=@docchat/api && npm run typecheck --workspace=@docchat/web",
+    "ingest:test": "tsx apps/api/src/ingest/cli.ts"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3"
+  }
+}
