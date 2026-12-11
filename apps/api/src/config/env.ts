@@ -22,6 +22,9 @@ const envSchema = z.object({
     .default("postgresql://docchat:docchat@localhost:5432/docchat")
     .transform((raw) => {
       let val = raw.trim();
+      if (val.startsWith("DATABASE_URL=")) {
+        val = val.slice("DATABASE_URL=".length).trim();
+      }
       if (val.startsWith("psql ")) {
         val = val.slice(5).trim();
       }
