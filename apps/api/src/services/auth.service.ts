@@ -36,10 +36,11 @@ export function computeSessionExpiry(now: Date = new Date()): Date {
 }
 
 export function getSessionCookieOptions(expires?: Date): CookieOptions {
+  const isHttpsOrigin = env.WEB_ORIGIN.startsWith("https://");
   const base: CookieOptions = {
     httpOnly: true,
-    secure: env.NODE_ENV === "production",
-    sameSite: "lax",
+    secure: isHttpsOrigin,
+    sameSite: isHttpsOrigin ? "none" : "lax",
     path: "/",
   };
   if (expires) {
