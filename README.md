@@ -23,12 +23,14 @@ The API automatically runs Drizzle SQL migrations and verifies the `vector(EMBED
 
 ### Local Development (without full Docker stack)
 
-If you prefer running the API and web app locally against the containerized database:
+If you prefer running the API and web app locally against the containerized Postgres (`pgvector`) database (`npm run dev` starts `db` via `docker compose up -d db`, builds `@docchat/shared`, and runs `api` + `web`):
 
 ```bash
 npm install
 npm run dev
 ```
+
+Or, if using an external Postgres 16 + `pgvector` instance, set `DATABASE_URL` in `.env` and run `npm run dev:shared`, `npm run dev:api`, and `npm run dev:web`.
 
 ---
 
