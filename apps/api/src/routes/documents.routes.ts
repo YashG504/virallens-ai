@@ -11,10 +11,7 @@ import { z } from "zod";
 import { getAuthenticatedUserId } from "../middleware/auth.middleware.js";
 import { documentsRepo, documentVersionsRepo } from "../repos/index.js";
 import { toDocumentDto } from "../repos/documents.repo.js";
-import {
-  deleteStoredFile,
-  saveUserFile,
-} from "../services/file-storage.service.js";
+import { deleteStoredFile, readStoredFile, saveUserFile } from "../services/file-storage.service.js";
 import {
   computeSha256,
   detectAndValidateFile,
@@ -105,6 +102,62 @@ documentsRouter.get(
       }
 
       res.json({ document: toDocumentDto(doc) });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+documentsRouter.get(
+  "/:id/file",
+  async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const userId = getAuthenticatedUserId(req);
+      const parsedParams = documentIdParamsSchema.safeParse(req.params);
+      if (!parsedParams.success) {
+        res.status(400).json({ error: "Invalid document id" });
+        return;
+      }
+
+      const doc = await documentsRepo.getById(userId, parsedParams.data.id);
+      if (!doc) {
+        res.status(404).json({ error: "Document not found" });
+        return;
+      }
+
+      if (!doc.currentVersionId) {
+        res.status(404).json({ error: "No file version available" });
+        return;
+      }
+
+      const version = await documentVersionsRepo.getById(
+        userId,
+        doc.currentVersionId
+      );
+      if (!version) {
+        res.status(404).json({ error: "File version not found" });
+        return;
+      }
+
+      let buffer: Buffer;
+      try {
+        buffer = await readStoredFile(userId, version.filePath);
+      } catch {
+        res.status(404).json({ error: "File not found on disk" });
+        return;
+      }
+
+      res.setHeader("Content-Type", doc.mimeType);
+      res.setHeader(
+        "Content-Disposition",
+        `inline; filename="${encodeURIComponent(doc.originalFilename)}"`
+      );
+      res.setHeader("Content-Length", String(buffer.length));
+      res.send(buffer);
     } catch (err) {
       next(err);
     }

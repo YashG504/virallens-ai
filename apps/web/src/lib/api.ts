@@ -1,10 +1,18 @@
 import type {
   AuthResponse,
   AuthUser,
+  ChatDto,
+  ChatsListResponse,
+  ChatResponse,
+  Citation,
   DocumentDto,
   DocumentResponse,
   DocumentsListResponse,
+  MessageCitation,
+  MessageDto,
+  MessagesListResponse,
   OkResponse,
+  SendMessageRequest,
 } from "@docchat/shared";
 import { z } from "zod";
 
@@ -230,4 +238,166 @@ export async function replaceDocumentVersion(
     document: data.document,
     deduplicated: Boolean(data.deduplicated),
   };
+}
+
+const chatSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+const chatsListSchema = z.object({
+  chats: z.array(chatSchema),
+});
+
+const chatResponseSchema = z.object({
+  chat: chatSchema,
+});
+
+const messageSchema = z.object({
+  id: z.string(),
+  chatId: z.string(),
+  role: z.enum(["user", "assistant"]),
+  content: z.string(),
+  citations: z
+    .array(
+      z.object({
+        n: z.number(),
+        documentId: z.string(),
+        versionId: z.string(),
+        title: z.string(),
+        page: z.number().nullable(),
+        snippet: z.string(),
+      })
+    )
+    .nullable(),
+  createdAt: z.string(),
+});
+
+const messagesListSchema = z.object({
+  messages: z.array(messageSchema),
+});
+
+export async function listChats(): Promise<ChatDto[]> {
+  const data: ChatsListResponse = await requestJson("/chats", chatsListSchema, {
+    method: "GET",
+  });
+  return data.chats;
+}
+
+export async function createChat(title: string): Promise<ChatDto> {
+  const data: ChatResponse = await requestJson(
+    "/chats",
+    chatResponseSchema,
+    {
+      method: "POST",
+      body: JSON.stringify({ title }),
+    }
+  );
+  return data.chat;
+}
+
+export async function deleteChat(chatId: string): Promise<void> {
+  await requestJson(
+    `/chats/${encodeURIComponent(chatId)}`,
+    z.object({ ok: z.boolean() }),
+    { method: "DELETE" }
+  );
+}
+
+export async function listMessages(chatId: string): Promise<MessageDto[]> {
+  const data: MessagesListResponse = await requestJson(
+    `/chats/${encodeURIComponent(chatId)}/messages`,
+    messagesListSchema,
+    { method: "GET" }
+  );
+  return data.messages;
+}
+
+export interface SendMessageEvent {
+  type: "start" | "chunk" | "end";
+  messageId?: string;
+  text?: string;
+  citations?: MessageCitation[];
+  refused?: boolean;
+}
+
+export async function* sendMessageStream(
+  chatId: string,
+  content: string,
+  documentIds?: string[]
+): AsyncGenerator<SendMessageEvent, void, unknown> {
+  const body: Record<string, unknown> = { content };
+  if (documentIds && documentIds.length > 0) {
+    body.documentIds = documentIds;
+  }
+
+  const response = await fetch(
+    `${apiUrl}/chats/${encodeURIComponent(chatId)}/messages`,
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      cache: "no-store",
+    }
+  );
+
+  if (!response.ok || !response.body) {
+    const raw: unknown = await response.json().catch(() => null);
+    throwApiError(response.status, raw);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n\n");
+      buffer = lines.pop() ?? "";
+
+      for (const line of lines) {
+        if (!line.startsWith("data: ")) continue;
+        const jsonStr = line.slice(6);
+        let parsed: SendMessageEvent;
+        try {
+          parsed = JSON.parse(jsonStr);
+        } catch {
+          continue;
+        }
+        yield parsed;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export async function downloadDocumentFile(
+  documentId: string
+): Promise<Blob> {
+  const response = await fetch(
+    `${apiUrl}/documents/${encodeURIComponent(documentId)}/file`,
+    {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+    }
+  );
+
+  if (!response.ok) {
+    const raw: unknown = await response.json().catch(() => null);
+    throwApiError(response.status, raw);
+  }
+
+  return response.blob();
 }
