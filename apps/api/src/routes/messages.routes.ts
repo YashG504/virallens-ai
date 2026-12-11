@@ -5,7 +5,7 @@ import type {
   MessageDto,
   MessagesListResponse,
 } from "@docchat/shared";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
 import { getAuthenticatedUserId } from "../middleware/auth.middleware.js";
@@ -21,6 +21,7 @@ const chatIdParamsSchema = z.object({
 
 const sendMessageSchema = z.object({
   content: z.string().trim().min(1).max(4000),
+  documentIds: z.array(z.string().uuid("Invalid document id")).optional(),
 });
 
 const MAX_CONTEXT_MESSAGES = 6;
@@ -153,7 +154,12 @@ messagesRouter.post(
       // Rewrite the question into a standalone query.
       const standaloneQuestion = await rewriteQuestion(userContent, context);
       // Retrieve chunks.
-      const retrieval = await retrieve(userId, standaloneQuestion, {}, undefined);
+      const retrieval = await retrieve(
+        userId,
+        standaloneQuestion,
+        { documentIds: parsedBody.data.documentIds },
+        undefined
+      );
 
       // Collect document IDs from retrieved chunks.
       const docIds = [...new Set(retrieval.chunks.map((c) => c.chunk.documentId))];
@@ -331,7 +337,7 @@ messagesRouter.get(
             eq(messages.userId, userId)
           )
         )
-        .orderBy(desc(messages.createdAt));
+        .orderBy(asc(messages.createdAt));
 
       res.json({
         messages: rows.map((r): MessageDto => {

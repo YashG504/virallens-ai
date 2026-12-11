@@ -11,27 +11,26 @@ interface DocumentFilterProps {
 
 export function DocumentFilter({ documents, selectedIds, onChange }: DocumentFilterProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const allSelected = documents.length > 0 && documents.every((d) => selectedIds.includes(d.id));
+  const readyDocs = documents.filter((d) => d.status === "ready");
+  const allSelected =
+    readyDocs.length > 0 && readyDocs.every((d) => selectedIds.includes(d.id));
 
   function toggleAll() {
     if (allSelected) {
       onChange([]);
     } else {
-      onChange(documents.map((d) => d.id));
+      onChange(readyDocs.map((d) => d.id));
     }
     setIsOpen(false);
   }
 
   function toggleDoc(id: string) {
-    setIsOpen((prev) => !prev);
     if (selectedIds.includes(id)) {
       onChange(selectedIds.filter((sid) => sid !== id));
     } else {
       onChange([...selectedIds, id]);
     }
   }
-
-  const readyDocs = documents.filter((d) => d.status === "ready");
 
   return (
     <div className="relative inline-block">

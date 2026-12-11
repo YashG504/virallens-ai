@@ -113,6 +113,16 @@ export function AppShell({ children }: { children: ReactNode }) {
                 >
                   Documents
                 </Link>
+                <Link
+                  href="/app/chat"
+                  className={
+                    pathname.startsWith("/app/chat")
+                      ? "font-medium text-white"
+                      : "text-slate-400 hover:text-slate-200"
+                  }
+                >
+                  Chat
+                </Link>
               </nav>
             </div>
 

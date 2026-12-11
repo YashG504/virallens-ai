@@ -4,7 +4,6 @@ import type {
   ChatDto,
   ChatsListResponse,
   ChatResponse,
-  Citation,
   DocumentDto,
   DocumentResponse,
   DocumentsListResponse,
@@ -12,7 +11,6 @@ import type {
   MessageDto,
   MessagesListResponse,
   OkResponse,
-  SendMessageRequest,
 } from "@docchat/shared";
 import { z } from "zod";
 
@@ -347,9 +345,36 @@ export async function* sendMessageStream(
     }
   );
 
-  if (!response.ok || !response.body) {
+  if (!response.ok) {
     const raw: unknown = await response.json().catch(() => null);
     throwApiError(response.status, raw);
+  }
+
+  const contentType = response.headers.get("content-type") ?? "";
+  if (contentType.includes("application/json")) {
+    const raw: unknown = await response.json().catch(() => null);
+    const jsonSchema = z.object({ message: messageSchema });
+    const parsed = jsonSchema.parse(raw);
+    yield {
+      type: "start",
+      messageId: parsed.message.id,
+      refused: true,
+    };
+    yield {
+      type: "chunk",
+      text: parsed.message.content,
+    };
+    yield {
+      type: "end",
+      messageId: parsed.message.id,
+      citations: parsed.message.citations ?? [],
+      refused: true,
+    };
+    return;
+  }
+
+  if (!response.body) {
+    throw new ApiClientError(response.status, "Missing response stream");
   }
 
   const reader = response.body.getReader();
@@ -362,19 +387,21 @@ export async function* sendMessageStream(
       if (done) break;
 
       buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n\n");
-      buffer = lines.pop() ?? "";
+      const chunks = buffer.split(/\r?\n\r?\n/);
+      buffer = chunks.pop() ?? "";
 
-      for (const line of lines) {
-        if (!line.startsWith("data: ")) continue;
-        const jsonStr = line.slice(6);
-        let parsed: SendMessageEvent;
-        try {
-          parsed = JSON.parse(jsonStr);
-        } catch {
-          continue;
+      for (const chunk of chunks) {
+        for (const line of chunk.split(/\r?\n/)) {
+          if (!line.startsWith("data: ")) continue;
+          const jsonStr = line.slice(6);
+          let parsed: SendMessageEvent;
+          try {
+            parsed = JSON.parse(jsonStr) as SendMessageEvent;
+          } catch {
+            continue;
+          }
+          yield parsed;
         }
-        yield parsed;
       }
     }
   } finally {

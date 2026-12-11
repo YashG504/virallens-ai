@@ -1,20 +1,27 @@
 "use client";
 
 import React from "react";
+import { CitationChip } from "./citation-chip";
 
 interface MarkdownRendererProps {
   text: string;
+  citationNumbers?: Set<number>;
+  onCitationSelect?: (n: number) => void;
 }
 
-export function MarkdownRenderer({ text }: MarkdownRendererProps) {
+export function MarkdownRenderer({
+  text,
+  citationNumbers,
+  onCitationSelect,
+}: MarkdownRendererProps) {
   const blocks = splitBlocks(text);
 
   return (
-    <div className="prose prose-invert sm:prose-lg max-w-none text-sm leading-relaxed">
+    <div className="max-w-none text-sm leading-relaxed space-y-2">
       {blocks.map((block, i) => {
         if (block.type === "table") {
           return (
-            <div key={i} className="overflow-x-auto my-4">
+            <div key={i} className="overflow-x-auto my-3">
               <table className="border-collapse border border-slate-700 text-sm">
                 <thead>
                   <tr>
@@ -23,7 +30,7 @@ export function MarkdownRenderer({ text }: MarkdownRendererProps) {
                         key={j}
                         className="border border-slate-700 bg-slate-800/50 px-2 py-1 text-left text-slate-200 font-medium"
                       >
-                        {h}
+                        {renderInline(h, citationNumbers, onCitationSelect)}
                       </th>
                     ))}
                   </tr>
@@ -36,7 +43,7 @@ export function MarkdownRenderer({ text }: MarkdownRendererProps) {
                           key={k}
                           className="border border-slate-700 bg-slate-900/40 px-2 py-1 text-slate-300"
                         >
-                          {renderInline(cell)}
+                          {renderInline(cell, citationNumbers, onCitationSelect)}
                         </td>
                       ))}
                     </tr>
@@ -48,23 +55,27 @@ export function MarkdownRenderer({ text }: MarkdownRendererProps) {
         }
 
         if (block.type === "heading") {
-          const level = block.level;
-          const Tag = level === 1 ? "h1" : level === 2 ? "h2" : "h3";
+          const Tag =
+            block.level === 1 ? "h1" : block.level === 2 ? "h2" : "h3";
           return (
             <Tag
               key={i}
-              className={`my-3 text-slate-200 font-semibold ${
-                level === 1 ? "text-2xl" : level === 2 ? "text-xl" : "text-lg"
+              className={`my-2 text-slate-100 font-semibold ${
+                block.level === 1
+                  ? "text-xl"
+                  : block.level === 2
+                    ? "text-lg"
+                    : "text-base"
               }`}
             >
-              {renderInline(block.text)}
+              {renderInline(block.text, citationNumbers, onCitationSelect)}
             </Tag>
           );
         }
 
         return (
-          <p key={i} className="my-2 text-slate-300">
-            {renderInline(block.text)}
+          <p key={i} className="text-slate-200 whitespace-pre-wrap">
+            {renderInline(block.text, citationNumbers, onCitationSelect)}
           </p>
         );
       })}
@@ -72,13 +83,10 @@ export function MarkdownRenderer({ text }: MarkdownRendererProps) {
   );
 }
 
-interface Block {
-  type: "paragraph" | "heading" | "table";
-  text?: string;
-  level?: number;
-  headers?: string[];
-  rows?: string[][];
-}
+type Block =
+  | { type: "paragraph"; text: string }
+  | { type: "heading"; level: number; text: string }
+  | { type: "table"; headers: string[]; rows: string[][] };
 
 function splitBlocks(text: string): Block[] {
   const lines = text.split("\n");
@@ -86,11 +94,15 @@ function splitBlocks(text: string): Block[] {
   let i = 0;
 
   while (i < lines.length) {
-    const line = lines[i];
+    const line = lines[i] ?? "";
 
-    // Heading
+    if (line.trim() === "") {
+      i++;
+      continue;
+    }
+
     const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
-    if (headingMatch) {
+    if (headingMatch && headingMatch[1] && headingMatch[2]) {
       blocks.push({
         type: "heading",
         level: headingMatch[1].length,
@@ -100,24 +112,23 @@ function splitBlocks(text: string): Block[] {
       continue;
     }
 
-    // Table
     if (line.trim().startsWith("|")) {
-      const headers: string[] = [];
+      const headers = line
+        .split("|")
+        .map((c) => c.trim())
+        .filter(Boolean);
       const rows: string[][] = [];
-
-      // Header row
-      const headerCells = line.split("|").map((c) => c.trim()).filter(Boolean);
-      headers.push(...headerCells);
-
       i++;
-      // Separator row
-      if (i < lines.length && lines[i].trim().startsWith("|")) {
-        i++;
+
+      if (i < lines.length && (lines[i] ?? "").trim().startsWith("|")) {
+        const nextLine = (lines[i] ?? "").trim();
+        if (/^\|[\s:-]+\|/.test(nextLine)) {
+          i++;
+        }
       }
 
-      // Body rows
-      while (i < lines.length && lines[i].trim().startsWith("|")) {
-        const cells = lines[i]
+      while (i < lines.length && (lines[i] ?? "").trim().startsWith("|")) {
+        const cells = (lines[i] ?? "")
           .split("|")
           .map((c) => c.trim())
           .filter(Boolean);
@@ -129,64 +140,102 @@ function splitBlocks(text: string): Block[] {
       continue;
     }
 
-    // Paragraph (collect consecutive non-empty lines)
     const paraLines: string[] = [];
-    while (i < lines.length && lines[i].trim() !== "" && !lines[i].startsWith("#") && !lines[i].trim().startsWith("|")) {
-      paraLines.push(lines[i]);
+    while (
+      i < lines.length &&
+      (lines[i] ?? "").trim() !== "" &&
+      !(lines[i] ?? "").startsWith("#") &&
+      !(lines[i] ?? "").trim().startsWith("|")
+    ) {
+      paraLines.push(lines[i] ?? "");
       i++;
     }
     if (paraLines.length > 0) {
-      blocks.push({ type: "paragraph", text: paraLines.join(" ") });
-    }
-
-    // Skip blank lines
-    while (i < lines.length && lines[i].trim() === "") {
-      i++;
+      blocks.push({ type: "paragraph", text: paraLines.join("\n") });
     }
   }
 
   return blocks;
 }
 
-function renderInline(text: string): React.ReactNode {
-  // Bold
-  let result = text.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-  // Italic
-  result = result.replace(/\*(.+?)\*/g, "<em>$1</em>");
-  // Inline code
-  result = result.replace(/`([^`]+)`/g, "<code>$1</code>");
-  // Links [text](url)
-  result = result.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" className="text-emerald-400 hover:underline">$1</a>');
+function isSafeHref(href: string): boolean {
+  return (
+    href.startsWith("https://") ||
+    href.startsWith("http://") ||
+    href.startsWith("/")
+  );
+}
 
-  // Parse as JSX by splitting on tags
-  const parts = result.split(/(<[^>]+>)/);
-  return parts.map((part, i) => {
-    if (part.startsWith("<") && part.endsWith(">")) {
-      // It's a tag - render as JSX
-      if (part.startsWith("<strong>") && part.endsWith("</strong>")) {
-        return <strong key={i}>{part.slice(8, -9)}</strong>;
-      }
-      if (part.startsWith("<em>") && part.endsWith("</em>")) {
-        return <em key={i}>{part.slice(4, -5)}</em>;
-      }
-      if (part.startsWith("<code>") && part.endsWith("</code>")) {
-        return <code key={i} className="bg-slate-800 px-1 py-0.5 rounded text-emerald-300 text-xs">{part.slice(6, -7)}</code>;
-      }
-      if (part.startsWith('<a ') || part.startsWith("<a ")) {
-        const hrefMatch = part.match(/href="([^"]+)"/);
-        const textMatch = part.match(/>(.+)</);
-        return (
+function renderInline(
+  text: string,
+  citationNumbers?: Set<number>,
+  onCitationSelect?: (n: number) => void
+): React.ReactNode {
+  const tokenRegex =
+    /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\([^)]+\)|\[\d+\])/g;
+  const nodes: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+
+  while ((match = tokenRegex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(text.slice(lastIndex, match.index));
+    }
+
+    const token = match[0];
+    if (token.startsWith("**") && token.endsWith("**")) {
+      nodes.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith("*") && token.endsWith("*")) {
+      nodes.push(<em key={key++}>{token.slice(1, -1)}</em>);
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      nodes.push(
+        <code
+          key={key++}
+          className="bg-slate-800 px-1 py-0.5 rounded text-emerald-300 text-xs"
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    } else if (token.startsWith("[") && token.includes("](")) {
+      const linkMatch = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+      if (linkMatch && linkMatch[1] && linkMatch[2] && isSafeHref(linkMatch[2])) {
+        nodes.push(
           <a
-            key={i}
-            href={hrefMatch?.[1] ?? "#"}
+            key={key++}
+            href={linkMatch[2]}
+            target="_blank"
+            rel="noopener noreferrer"
             className="text-emerald-400 hover:underline"
           >
-            {textMatch?.[1] ?? ""}
+            {linkMatch[1]}
           </a>
         );
+      } else {
+        nodes.push(token);
       }
-      return <span key={i}>{part}</span>;
+    } else {
+      const citMatch = token.match(/^\[(\d+)\]$/);
+      if (citMatch && citMatch[1] && onCitationSelect) {
+        const n = Number(citMatch[1]);
+        if (!citationNumbers || citationNumbers.has(n)) {
+          nodes.push(
+            <CitationChip key={key++} n={n} onSelect={onCitationSelect} />
+          );
+        } else {
+          nodes.push(token);
+        }
+      } else {
+        nodes.push(token);
+      }
     }
-    return part;
-  });
+
+    lastIndex = tokenRegex.lastIndex;
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex));
+  }
+
+  return nodes;
 }

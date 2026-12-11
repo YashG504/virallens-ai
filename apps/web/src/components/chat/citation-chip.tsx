@@ -1,7 +1,5 @@
 "use client";
 
-import { useState } from "react";
-
 interface CitationChipProps {
   n: number;
   onSelect: (n: number) => void;
@@ -12,9 +10,9 @@ export function CitationChip({ n, onSelect }: CitationChipProps) {
     <button
       type="button"
       onClick={() => onSelect(n)}
-      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-950/40 px-2 py-0.5 text-xs font-medium text-emerald-300 hover:bg-emerald-900/60 transition"
+      className="inline-flex items-center rounded-md border border-emerald-500/40 bg-emerald-950/50 px-1.5 py-0.5 text-xs font-medium text-emerald-300 hover:bg-emerald-900/60 transition align-baseline mx-0.5"
     >
-      <span className="text-emerald-400">[{n}]</span>
+      [{n}]
     </button>
   );
 }

@@ -12,16 +12,16 @@ interface CitationPanelProps {
 
 export function CitationPanel({ citation, isOpen, onClose }: CitationPanelProps) {
   const [downloading, setDownloading] = useState(false);
-  const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
 
   async function handleOpenFile() {
     setDownloading(true);
     try {
       const blob = await downloadDocumentFile(citation.documentId);
       const url = URL.createObjectURL(blob);
-      setDownloadUrl(url);
+      window.open(url, "_blank", "noopener,noreferrer");
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch {
-      // Error handled by opening inline view
+      // Error handled
     } finally {
       setDownloading(false);
     }
@@ -93,12 +93,6 @@ export function CitationPanel({ citation, isOpen, onClose }: CitationPanelProps)
           </button>
         </div>
       </div>
-
-      {downloadUrl && (
-        <a href={downloadUrl} download={citation.title} className="fixed hidden">
-          Download
-        </a>
-      )}
     </div>
   );
 }
