@@ -25,7 +25,13 @@ async function start(): Promise<void> {
 
 start().catch((err: unknown) => {
   const message = err instanceof Error ? err.message : "Unknown startup error";
-  console.error("Failed to start API:", message);
+  let dbHost = "invalid-url";
+  try {
+    dbHost = new URL(env.DATABASE_URL).hostname || "missing-host";
+  } catch {
+    // Keep invalid-url
+  }
+  console.error(`Failed to start API (dbHost=${dbHost}):`, message);
   void pool.end().finally(() => {
     process.exit(1);
   });

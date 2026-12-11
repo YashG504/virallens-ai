@@ -19,7 +19,20 @@ const envSchema = z.object({
   DATABASE_URL: z
     .string()
     .min(1)
-    .default("postgresql://docchat:docchat@localhost:5432/docchat"),
+    .default("postgresql://docchat:docchat@localhost:5432/docchat")
+    .transform((raw) => {
+      let val = raw.trim();
+      if (val.startsWith("psql ")) {
+        val = val.slice(5).trim();
+      }
+      if (
+        (val.startsWith("'") && val.endsWith("'")) ||
+        (val.startsWith('"') && val.endsWith('"'))
+      ) {
+        val = val.slice(1, -1).trim();
+      }
+      return val;
+    }),
   EMBEDDING_DIM: z.coerce.number().int().min(1).max(2000).default(768),
   SESSION_COOKIE_NAME: z.string().min(1).default("docchat_session"),
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(7),
