@@ -77,7 +77,8 @@ export async function retrieve(
   userId: string,
   query: string,
   params: RetrieveParams = {},
-  embedQuery: (texts: string[]) => Promise<number[][]> = embedTexts
+  embedQuery: (texts: string[]) => Promise<number[][]> = (texts) =>
+    embedTexts(texts, { taskType: "RETRIEVAL_QUERY" })
 ): Promise<RetrievalResult> {
   if (!query.trim()) {
     return { chunks: [], lowConfidence: true };
@@ -119,7 +120,7 @@ export async function retrieve(
       heading: chunks.heading,
       content: chunks.content,
       contentType: chunks.contentType,
-      distance: sql<number>`${distanceExpr}::float8`,
+      distance: sql<number>`(${distanceExpr})::float8`,
     })
     .from(chunks)
     .innerJoin(documentVersions, eq(chunks.versionId, documentVersions.id))

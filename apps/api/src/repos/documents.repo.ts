@@ -1,13 +1,21 @@
 import type { DocumentDto, DocumentStatus } from "@docchat/shared";
-import { and, desc, eq, ne } from "drizzle-orm";
+import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
-import { chunks, documents, documentVersions } from "../db/schema.js";
+import { chunks, documents, documentVersions, messages } from "../db/schema.js";
 import type { NewChunkInput } from "./chunks.repo.js";
 import type { DocumentVersionRow } from "./document-versions.repo.js";
 
 export type DocumentRow = typeof documents.$inferSelect;
 
-export function toDocumentDto(row: DocumentRow): DocumentDto {
+export interface DocumentVersionMeta {
+  versionNumber: number | null;
+  pageCount: number | null;
+}
+
+export function toDocumentDto(
+  row: DocumentRow,
+  versionMeta?: DocumentVersionMeta
+): DocumentDto {
   return {
     id: row.id,
     title: row.title,
@@ -16,7 +24,10 @@ export function toDocumentDto(row: DocumentRow): DocumentDto {
     status: row.status,
     errorMessage: row.errorMessage,
     currentVersionId: row.currentVersionId,
+    versionNumber: versionMeta?.versionNumber ?? null,
+    pageCount: versionMeta?.pageCount ?? null,
     summary: row.summary,
+    keyTopics: row.keyTopics ?? null,
     suggestedQuestions: row.suggestedQuestions,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -58,6 +69,35 @@ export async function list(userId: string): Promise<DocumentRow[]> {
     .orderBy(desc(documents.updatedAt));
 }
 
+export async function listWithVersionMeta(
+  userId: string
+): Promise<Array<{ document: DocumentRow; versionMeta: DocumentVersionMeta }>> {
+  const rows = await db
+    .select({
+      document: documents,
+      versionNumber: documentVersions.versionNumber,
+      pageCount: documentVersions.pageCount,
+    })
+    .from(documents)
+    .leftJoin(
+      documentVersions,
+      and(
+        eq(documents.currentVersionId, documentVersions.id),
+        eq(documentVersions.userId, userId)
+      )
+    )
+    .where(eq(documents.userId, userId))
+    .orderBy(desc(documents.updatedAt));
+
+  return rows.map((r) => ({
+    document: r.document,
+    versionMeta: {
+      versionNumber: r.versionNumber ?? null,
+      pageCount: r.pageCount ?? null,
+    },
+  }));
+}
+
 export async function getById(
   userId: string,
   documentId: string
@@ -69,6 +109,41 @@ export async function getById(
     .limit(1);
 
   return rows[0] ?? null;
+}
+
+export async function getByIdWithVersionMeta(
+  userId: string,
+  documentId: string
+): Promise<{ document: DocumentRow; versionMeta: DocumentVersionMeta } | null> {
+  const rows = await db
+    .select({
+      document: documents,
+      versionNumber: documentVersions.versionNumber,
+      pageCount: documentVersions.pageCount,
+    })
+    .from(documents)
+    .leftJoin(
+      documentVersions,
+      and(
+        eq(documents.currentVersionId, documentVersions.id),
+        eq(documentVersions.userId, userId)
+      )
+    )
+    .where(and(eq(documents.userId, userId), eq(documents.id, documentId)))
+    .limit(1);
+
+  const row = rows[0];
+  if (!row) {
+    return null;
+  }
+
+  return {
+    document: row.document,
+    versionMeta: {
+      versionNumber: row.versionNumber ?? null,
+      pageCount: row.pageCount ?? null,
+    },
+  };
 }
 
 export async function findByOriginalFilename(
@@ -393,12 +468,17 @@ export async function setCurrentVersion(
 export async function updateInsights(
   userId: string,
   documentId: string,
-  input: { summary: string | null; suggestedQuestions: string[] | null }
+  input: {
+    summary: string | null;
+    keyTopics: string[] | null;
+    suggestedQuestions: string[] | null;
+  }
 ): Promise<DocumentRow | null> {
   const rows = await db
     .update(documents)
     .set({
       summary: input.summary,
+      keyTopics: input.keyTopics,
       suggestedQuestions: input.suggestedQuestions,
       updatedAt: new Date(),
     })
@@ -412,10 +492,37 @@ export async function deleteById(
   userId: string,
   documentId: string
 ): Promise<boolean> {
-  const deleted = await db
-    .delete(documents)
-    .where(and(eq(documents.userId, userId), eq(documents.id, documentId)))
-    .returning({ id: documents.id });
+  return db.transaction(async (tx) => {
+    const deleted = await tx
+      .delete(documents)
+      .where(and(eq(documents.userId, userId), eq(documents.id, documentId)))
+      .returning({ id: documents.id });
 
-  return deleted.length > 0;
+    if (deleted.length === 0) {
+      return false;
+    }
+
+    // Hard-delete cited snippets referencing this document for this user.
+    const msgRows = await tx
+      .select({ id: messages.id, citations: messages.citations })
+      .from(messages)
+      .where(
+        and(eq(messages.userId, userId), sql`${messages.citations} IS NOT NULL`)
+      );
+
+    for (const msg of msgRows) {
+      if (!msg.citations || msg.citations.length === 0) continue;
+      const filtered = msg.citations.filter(
+        (c) => c.documentId !== documentId
+      );
+      if (filtered.length !== msg.citations.length) {
+        await tx
+          .update(messages)
+          .set({ citations: filtered.length > 0 ? filtered : null })
+          .where(and(eq(messages.userId, userId), eq(messages.id, msg.id)));
+      }
+    }
+
+    return true;
+  });
 }

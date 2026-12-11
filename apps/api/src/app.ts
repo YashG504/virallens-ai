@@ -63,7 +63,7 @@ export function createApp(): Express {
       res: Response<ApiErrorResponse>,
       _next: NextFunction
     ) => {
-      console.error("Unhandled API error:", err.name);
+      console.error("Unhandled API error:", err.name, err.message);
       if (res.headersSent) {
         return;
       }

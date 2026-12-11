@@ -179,7 +179,7 @@ export async function searchVector(
   const rows = await db
     .select({
       ...chunkSelectColumns,
-      distance: sql<number>`${distanceExpr}::float8`,
+      distance: sql<number>`(${distanceExpr})::float8`,
     })
     .from(chunks)
     .where(and(...filters))

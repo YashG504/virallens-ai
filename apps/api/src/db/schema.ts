@@ -78,6 +78,7 @@ export const documents = pgTable(
       { onDelete: "set null" }
     ),
     summary: text("summary"),
+    keyTopics: jsonb("key_topics").$type<string[]>(),
     suggestedQuestions: jsonb("suggested_questions").$type<string[]>(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()

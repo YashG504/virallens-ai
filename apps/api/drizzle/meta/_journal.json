@@ -8,6 +8,13 @@
       "when": 1796937360524,
       "tag": "0000_freezing_captain_flint",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796984844643,
+      "tag": "0001_familiar_kitty_pryde",
+      "breakpoints": true
     }
   ]
 }

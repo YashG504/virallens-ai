@@ -11,6 +11,7 @@ import { z } from "zod";
 import { getAuthenticatedUserId } from "../middleware/auth.middleware.js";
 import { db } from "../db/index.js";
 import { chats, documents, messages } from "../db/schema.js";
+import { chatsRepo } from "../repos/index.js";
 import { retrieve } from "../rag/retrieve.js";
 import { rewriteQuestion } from "../rag/rewrite.js";
 import { generateAnswer, type Source } from "../rag/generate.js";
@@ -120,19 +121,7 @@ messagesRouter.post(
 
       const userContent = parsedBody.data.content;
 
-      // Save user message.
-      await db
-        .insert(messages)
-        .values({
-          userId,
-          chatId: chat.id,
-          role: "user",
-          content: userContent,
-          citations: null,
-        })
-        .returning();
-
-      // Get recent context for query rewriting.
+      // Get recent context before inserting so we know if this is the first message.
       const recentRows = await db
         .select({
           id: messages.id,
@@ -145,6 +134,30 @@ messagesRouter.post(
         )
         .orderBy(desc(messages.createdAt))
         .limit(MAX_CONTEXT_MESSAGES);
+
+      // Auto-title chat from its first question if it still has the default title.
+      if (
+        recentRows.length === 0 &&
+        chat.title.trim().toLowerCase() === "new chat"
+      ) {
+        const autoTitle =
+          userContent.length > 50
+            ? `${userContent.slice(0, 47).trimEnd()}...`
+            : userContent;
+        await chatsRepo.updateTitle(userId, chat.id, autoTitle).catch(() => {});
+      }
+
+      // Save user message.
+      await db
+        .insert(messages)
+        .values({
+          userId,
+          chatId: chat.id,
+          role: "user",
+          content: userContent,
+          citations: null,
+        })
+        .returning();
 
       const context = recentRows
         .slice()

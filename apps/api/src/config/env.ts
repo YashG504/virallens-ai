@@ -30,9 +30,9 @@ const envSchema = z.object({
     .default(path.join(repoRoot, "uploads"))
     .transform((dir) => path.resolve(repoRoot, dir)),
   GEMINI_API_KEY: z.string().default(""),
-  GEMINI_GENERATION_MODEL: z.string().min(1).default("gemini-2.5-flash"),
-  GEMINI_EMBEDDING_MODEL: z.string().min(1).default("text-embedding-004"),
-  RETRIEVAL_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.7),
+  GEMINI_GENERATION_MODEL: z.string().min(1).default("gemini-3.5-flash-lite"),
+  GEMINI_EMBEDDING_MODEL: z.string().min(1).default("gemini-embedding-001"),
+  RETRIEVAL_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.5),
 });
 
 export type Env = z.infer<typeof envSchema>;

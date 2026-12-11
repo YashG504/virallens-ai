@@ -29,9 +29,34 @@ export function MessageBubble({
       <div className={`rounded-xl px-4 py-2.5 text-sm leading-relaxed shadow-sm ${cls}`}>
         {isUser ? (
           <p className="whitespace-pre-wrap">{message.content}</p>
+        ) : streaming && !message.content ? (
+          <div className="flex items-center gap-2.5 text-slate-300">
+            <svg
+              className="h-4 w-4 animate-spin text-emerald-400"
+              viewBox="0 0 24 24"
+              fill="none"
+            >
+              <circle
+                className="opacity-25"
+                cx="12"
+                cy="12"
+                r="10"
+                stroke="currentColor"
+                strokeWidth="4"
+              />
+              <path
+                className="opacity-75"
+                fill="currentColor"
+                d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+              />
+            </svg>
+            <span className="text-xs text-slate-300">
+              Searching your documents &amp; generating response...
+            </span>
+          </div>
         ) : (
           <MarkdownRenderer
-            text={message.content || (streaming ? "..." : "")}
+            text={message.content}
             citationNumbers={citationNumbers}
             onCitationSelect={onCitationSelect}
           />

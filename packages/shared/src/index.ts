@@ -46,7 +46,10 @@ export interface DocumentDto {
   status: DocumentStatus;
   errorMessage: string | null;
   currentVersionId: string | null;
+  versionNumber: number | null;
+  pageCount: number | null;
   summary: string | null;
+  keyTopics: string[] | null;
   suggestedQuestions: string[] | null;
   createdAt: string;
   updatedAt: string;

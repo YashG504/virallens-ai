@@ -20,6 +20,7 @@ export interface Source {
   title: string;
   page: number | null;
   snippet: string;
+  fullContent?: string;
 }
 
 export interface GenerationResult {
@@ -40,7 +41,8 @@ function buildSources(chunks: RetrievalChunk[]): Source[] {
     versionId: chunk.versionId,
     title: chunk.documentId, // fallback; overridden by caller with actual title
     page: chunk.pageStart ?? chunk.pageEnd ?? null,
-    snippet: chunk.content.slice(0, 200),
+    snippet: chunk.content.slice(0, 240),
+    fullContent: chunk.content,
   }));
 }
 
@@ -64,7 +66,7 @@ function buildSourcesSection(sources: Source[]): string {
   return sources
     .map(
       (s) =>
-        `<source id="${s.n}" doc="${s.title}" page="${s.page ?? "unknown"}">\n${s.snippet}\n</source>`
+        `<source id="${s.n}" doc="${s.title}" page="${s.page ?? "unknown"}">\n${s.fullContent ?? s.snippet}\n</source>`
     )
     .join("\n\n");
 }

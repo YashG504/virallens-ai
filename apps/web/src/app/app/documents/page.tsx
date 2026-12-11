@@ -1,6 +1,7 @@
 "use client";
 
 import type { DocumentDto, DocumentStatus } from "@docchat/shared";
+import { useRouter } from "next/navigation";
 import {
   type ChangeEvent,
   type DragEvent,
@@ -11,8 +12,10 @@ import {
 } from "react";
 import {
   ApiClientError,
+  deleteDocument,
   listDocuments,
   replaceDocumentVersion,
+  retryDocument,
   uploadDocument,
 } from "@/lib/api";
 
@@ -24,7 +27,25 @@ function StatusBadge({ status }: { status: DocumentStatus }) {
     case "processing":
       return (
         <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-700/60 bg-amber-950/60 px-2.5 py-0.5 text-xs font-medium text-amber-300">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" />
+          <svg
+            className="h-3 w-3 animate-spin text-amber-400"
+            viewBox="0 0 24 24"
+            fill="none"
+          >
+            <circle
+              className="opacity-25"
+              cx="12"
+              cy="12"
+              r="10"
+              stroke="currentColor"
+              strokeWidth="4"
+            />
+            <path
+              className="opacity-75"
+              fill="currentColor"
+              d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+            />
+          </svg>
           processing
         </span>
       );
@@ -57,6 +78,7 @@ interface PendingReplacement {
 }
 
 export default function DocumentsPage() {
+  const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [documents, setDocuments] = useState<DocumentDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -66,6 +88,9 @@ export default function DocumentsPage() {
   const [error, setError] = useState<string | null>(null);
   const [pendingReplace, setPendingReplace] =
     useState<PendingReplacement | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<DocumentDto | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [retryingIds, setRetryingIds] = useState<Set<string>>(new Set());
 
   const refreshDocuments = useCallback(async () => {
     const docs = await listDocuments();
@@ -117,6 +142,20 @@ export default function DocumentsPage() {
       clearInterval(timer);
     };
   }, [hasProcessing, refreshDocuments]);
+
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        if (pendingDelete && !deleting) {
+          setPendingDelete(null);
+        } else if (pendingReplace && !uploading) {
+          setPendingReplace(null);
+        }
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [pendingDelete, deleting, pendingReplace, uploading]);
 
   async function handleFileSelected(file: File): Promise<void> {
     setError(null);
@@ -193,6 +232,52 @@ export default function DocumentsPage() {
     }
   }
 
+  async function handleRetry(doc: DocumentDto): Promise<void> {
+    setError(null);
+    setNotice(null);
+    setRetryingIds((prev) => new Set([...prev, doc.id]));
+    try {
+      await retryDocument(doc.id);
+      setNotice(`Retrying ingestion for "${doc.title}"...`);
+      await refreshDocuments();
+    } catch (err: unknown) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Failed to retry document."
+      );
+    } finally {
+      setRetryingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(doc.id);
+        return next;
+      });
+    }
+  }
+
+  async function handleConfirmDelete(): Promise<void> {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    setError(null);
+    setNotice(null);
+    const target = pendingDelete;
+    try {
+      await deleteDocument(target.id);
+      setPendingDelete(null);
+      setNotice(`Deleted "${target.title}".`);
+      await refreshDocuments();
+    } catch (err: unknown) {
+      setPendingDelete(null);
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Failed to delete document."
+      );
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   function handleDrop(event: DragEvent<HTMLDivElement>): void {
     event.preventDefault();
     setDragActive(false);
@@ -255,7 +340,7 @@ export default function DocumentsPage() {
           type="button"
           disabled={uploading}
           onClick={() => fileInputRef.current?.click()}
-          className="mt-4 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-60"
+          className="mt-4 cursor-pointer rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {uploading ? "Uploading..." : "Select file"}
         </button>
@@ -282,8 +367,9 @@ export default function DocumentsPage() {
             Your Documents ({documents.length})
           </h2>
           {hasProcessing && (
-            <span className="text-xs text-amber-300">
-              Polling status...
+            <span className="inline-flex items-center gap-1.5 text-xs text-amber-300">
+              <span className="h-2 w-2 animate-ping rounded-full bg-amber-400" />
+              Processing &amp; polling status...
             </span>
           )}
         </div>
@@ -301,9 +387,18 @@ export default function DocumentsPage() {
             {documents.map((doc) => (
               <li
                 key={doc.id}
-                className="flex flex-wrap items-center justify-between gap-4 px-6 py-4"
+                role="button"
+                tabIndex={0}
+                onClick={() => router.push(`/app/documents/${doc.id}`)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    router.push(`/app/documents/${doc.id}`);
+                  }
+                }}
+                className="flex flex-wrap items-center justify-between gap-4 px-6 py-4 cursor-pointer transition hover:bg-slate-800/40 focus:bg-slate-800/50 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-emerald-500/60"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-white">
                     {doc.title}
                   </p>
@@ -311,6 +406,11 @@ export default function DocumentsPage() {
                     {doc.originalFilename} · {doc.mimeType} · Updated{" "}
                     {new Date(doc.updatedAt).toLocaleString()}
                   </p>
+                  {doc.status === "processing" && (
+                    <p className="mt-1 text-xs text-amber-300">
+                      {doc.errorMessage ?? "Extracting text and generating embeddings..."}
+                    </p>
+                  )}
                   {doc.status === "failed" && doc.errorMessage && (
                     <p className="mt-1 text-xs text-rose-300">
                       {doc.errorMessage}
@@ -318,7 +418,44 @@ export default function DocumentsPage() {
                   )}
                 </div>
 
-                <StatusBadge status={doc.status} />
+                <div
+                  className="flex items-center gap-2"
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                >
+                  <StatusBadge status={doc.status} />
+
+                  {doc.status === "ready" && (
+                    <button
+                      type="button"
+                      onClick={() => router.push(`/app/chat?documentId=${doc.id}`)}
+                      className="cursor-pointer rounded-lg border border-emerald-500/40 bg-emerald-950/40 px-2.5 py-1 text-xs font-medium text-emerald-300 transition hover:bg-emerald-900/60 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    >
+                      Chat
+                    </button>
+                  )}
+
+                  {doc.status === "failed" && (
+                    <button
+                      type="button"
+                      disabled={retryingIds.has(doc.id)}
+                      onClick={() => {
+                        void handleRetry(doc);
+                      }}
+                      className="cursor-pointer rounded-lg border border-amber-500/40 bg-amber-950/40 px-2.5 py-1 text-xs font-medium text-amber-300 transition hover:bg-amber-900/60 focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {retryingIds.has(doc.id) ? "Retrying..." : "Retry"}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setPendingDelete(doc)}
+                    className="cursor-pointer rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-300 transition hover:border-rose-500/50 hover:bg-rose-950/60 hover:text-rose-200 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  >
+                    Delete
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
@@ -353,7 +490,7 @@ export default function DocumentsPage() {
                 type="button"
                 disabled={uploading}
                 onClick={() => setPendingReplace(null)}
-                className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-700 disabled:opacity-60"
+                className="cursor-pointer rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-500 disabled:opacity-60"
               >
                 Cancel
               </button>
@@ -363,9 +500,56 @@ export default function DocumentsPage() {
                 onClick={() => {
                   void handleConfirmReplace();
                 }}
-                className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-500 disabled:opacity-60"
+                className="cursor-pointer rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:opacity-60"
               >
                 {uploading ? "Replacing..." : "Replace with new version"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingDelete && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
+            <h3
+              id="delete-dialog-title"
+              className="text-lg font-semibold text-white"
+            >
+              Delete document?
+            </h3>
+            <p className="mt-2 text-sm text-slate-300">
+              This will permanently delete{" "}
+              <span className="font-medium text-white">
+                {pendingDelete.title}
+              </span>
+              , its uploaded file, chunks, embeddings, and cited snippets. This
+              cannot be undone.
+            </p>
+
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setPendingDelete(null)}
+                className="cursor-pointer rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-500 disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  void handleConfirmDelete();
+                }}
+                className="cursor-pointer rounded-lg bg-rose-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-rose-500 focus:outline-none focus:ring-2 focus:ring-rose-400 disabled:opacity-60"
+              >
+                {deleting ? "Deleting..." : "Delete permanently"}
               </button>
             </div>
           </div>

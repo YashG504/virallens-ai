@@ -4,6 +4,7 @@ import type {
   DocumentConflictResponse,
   DocumentResponse,
   DocumentsListResponse,
+  OkResponse,
 } from "@docchat/shared";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import multer, { MulterError } from "multer";
@@ -72,8 +73,10 @@ documentsRouter.get(
   ): Promise<void> => {
     try {
       const userId = getAuthenticatedUserId(req);
-      const rows = await documentsRepo.list(userId);
-      res.json({ documents: rows.map(toDocumentDto) });
+      const rows = await documentsRepo.listWithVersionMeta(userId);
+      res.json({
+        documents: rows.map((r) => toDocumentDto(r.document, r.versionMeta)),
+      });
     } catch (err) {
       next(err);
     }
@@ -95,13 +98,16 @@ documentsRouter.get(
         return;
       }
 
-      const doc = await documentsRepo.getById(userId, parsedParams.data.id);
-      if (!doc) {
+      const row = await documentsRepo.getByIdWithVersionMeta(
+        userId,
+        parsedParams.data.id
+      );
+      if (!row) {
         res.status(404).json({ error: "Document not found" });
         return;
       }
 
-      res.json({ document: toDocumentDto(doc) });
+      res.json({ document: toDocumentDto(row.document, row.versionMeta) });
     } catch (err) {
       next(err);
     }
@@ -350,6 +356,109 @@ documentsRouter.post(
       );
 
       res.status(202).json({ document: toDocumentDto(started.document) });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+documentsRouter.post(
+  "/:id/retry",
+  async (
+    req: Request,
+    res: Response<DocumentResponse | ApiErrorResponse>,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const userId = getAuthenticatedUserId(req);
+      const parsedParams = documentIdParamsSchema.safeParse(req.params);
+      if (!parsedParams.success) {
+        res.status(400).json({ error: "Invalid document id" });
+        return;
+      }
+
+      const doc = await documentsRepo.getById(userId, parsedParams.data.id);
+      if (!doc) {
+        res.status(404).json({ error: "Document not found" });
+        return;
+      }
+
+      if (doc.status !== "failed") {
+        res.status(409).json({ error: "Only failed documents can be retried" });
+        return;
+      }
+
+      const latestVersion = await documentVersionsRepo.getLatestByDocument(
+        userId,
+        doc.id
+      );
+      if (!latestVersion) {
+        res.status(404).json({ error: "No file version available to retry" });
+        return;
+      }
+
+      const updated = await documentsRepo.updateStatus(userId, doc.id, {
+        status: "processing",
+        errorMessage: null,
+      });
+      if (!updated) {
+        res.status(404).json({ error: "Document not found" });
+        return;
+      }
+
+      void ingestDocumentVersion(userId, updated.id, latestVersion.id);
+
+      res.status(202).json({
+        document: toDocumentDto(updated, {
+          versionNumber: latestVersion.versionNumber,
+          pageCount: latestVersion.pageCount,
+        }),
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+documentsRouter.delete(
+  "/:id",
+  async (
+    req: Request,
+    res: Response<OkResponse | ApiErrorResponse>,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const userId = getAuthenticatedUserId(req);
+      const parsedParams = documentIdParamsSchema.safeParse(req.params);
+      if (!parsedParams.success) {
+        res.status(400).json({ error: "Invalid document id" });
+        return;
+      }
+
+      const doc = await documentsRepo.getById(userId, parsedParams.data.id);
+      if (!doc) {
+        res.status(404).json({ error: "Document not found" });
+        return;
+      }
+
+      const versions = await documentVersionsRepo.listByDocument(
+        userId,
+        doc.id
+      );
+
+      const deleted = await documentsRepo.deleteById(userId, doc.id);
+      if (!deleted) {
+        res.status(404).json({ error: "Document not found" });
+        return;
+      }
+
+      await Promise.all(
+        versions.map((v) =>
+          deleteStoredFile(userId, v.filePath).catch(() => {})
+        )
+      );
+
+      res.json({ ok: true });
     } catch (err) {
       next(err);
     }

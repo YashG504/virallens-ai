@@ -26,33 +26,154 @@ function delay(ms: number): Promise<void> {
   });
 }
 
-export function isRateLimitOrTransientError(err: unknown): boolean {
+export interface GeminiErrorDetails {
+  status: number | null;
+  code: string | null;
+  message: string;
+  retryAfterMs: number | null;
+  isRateLimit: boolean;
+}
+
+function parseRetryAfterHeader(value: unknown): number | null {
+  if (typeof value !== "string" || !value.trim()) {
+    return null;
+  }
+  const seconds = Number(value.trim());
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.ceil(seconds * 1000);
+  }
+  const dateMs = Date.parse(value);
+  if (Number.isFinite(dateMs)) {
+    return Math.max(0, dateMs - Date.now());
+  }
+  return null;
+}
+
+export function extractGeminiErrorDetails(err: unknown): GeminiErrorDetails {
   if (typeof err !== "object" || err === null) {
-    return false;
+    return {
+      status: null,
+      code: null,
+      message: typeof err === "string" ? err : "Unknown Gemini error",
+      retryAfterMs: null,
+      isRateLimit: false,
+    };
   }
 
-  const record = err as { status?: unknown; code?: unknown; message?: unknown };
-  const status = typeof record.status === "number" ? record.status : null;
-  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+  const record = err as {
+    status?: unknown;
+    code?: unknown;
+    message?: unknown;
+    headers?: unknown;
+    response?: { headers?: Record<string, unknown> };
+  };
+
+  let status = typeof record.status === "number" ? record.status : null;
+  let code =
+    typeof record.code === "string" || typeof record.code === "number"
+      ? String(record.code)
+      : null;
+  let message =
+    typeof record.message === "string" ? record.message : "Unknown Gemini error";
+
+  // Some SDK errors embed JSON like `{"error":{"code":429,"message":"...","status":"RESOURCE_EXHAUSTED"}}`
+  if (message.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(message) as {
+        error?: { code?: unknown; message?: unknown; status?: unknown };
+      };
+      if (parsed.error) {
+        if (status === null && typeof parsed.error.code === "number") {
+          status = parsed.error.code;
+        }
+        if (typeof parsed.error.status === "string") {
+          code = parsed.error.status;
+        }
+        if (typeof parsed.error.message === "string") {
+          message = parsed.error.message;
+        }
+      }
+    } catch {
+      // Keep original message if not valid JSON.
+    }
+  }
+
+  let retryAfterMs: number | null = null;
+  const headers = record.headers as
+    | { get?: (name: string) => string | null }
+    | Record<string, unknown>
+    | undefined;
+  if (headers && typeof headers.get === "function") {
+    retryAfterMs = parseRetryAfterHeader(headers.get("retry-after"));
+  } else if (headers && typeof headers === "object") {
+    const val =
+      (headers as Record<string, unknown>)["retry-after"] ??
+      (headers as Record<string, unknown>)["Retry-After"];
+    retryAfterMs = parseRetryAfterHeader(val);
+  } else if (record.response?.headers) {
+    const val =
+      record.response.headers["retry-after"] ??
+      record.response.headers["Retry-After"];
+    retryAfterMs = parseRetryAfterHeader(val);
+  }
+
+  if (retryAfterMs === null) {
+    const retryMatch = /retry(?:\s+in|\s+after)?\s+(\d+(?:\.\d+)?)\s*s/i.exec(
+      message
+    );
+    if (retryMatch?.[1]) {
+      const secs = Number(retryMatch[1]);
+      if (Number.isFinite(secs) && secs > 0) {
+        retryAfterMs = Math.ceil(secs * 1000);
+      }
+    }
+  }
+
+  const lower = message.toLowerCase();
+  const isRateLimit =
+    status === 429 ||
+    code === "RESOURCE_EXHAUSTED" ||
+    lower.includes("429") ||
+    lower.includes("rate limit") ||
+    lower.includes("resource_exhausted") ||
+    lower.includes("quota");
+
+  return {
+    status,
+    code,
+    message: message.slice(0, 300),
+    retryAfterMs,
+    isRateLimit,
+  };
+}
+
+export function isRateLimitOrTransientError(err: unknown): boolean {
+  const details = extractGeminiErrorDetails(err);
+  if (
+    details.isRateLimit ||
+    details.status === 500 ||
+    details.status === 502 ||
+    details.status === 503 ||
+    details.status === 504
+  ) {
     return true;
   }
 
-  const message =
-    typeof record.message === "string" ? record.message.toLowerCase() : "";
+  const lower = details.message.toLowerCase();
   return (
-    message.includes("429") ||
-    message.includes("rate limit") ||
-    message.includes("resource_exhausted") ||
-    message.includes("quota") ||
-    message.includes("temporarily unavailable") ||
-    message.includes("timeout") ||
-    message.includes("econnreset")
+    lower.includes("temporarily unavailable") ||
+    lower.includes("timeout") ||
+    lower.includes("econnreset")
   );
 }
 
 export async function withBackoffRetry<T>(
   operation: () => Promise<T>,
-  options: { maxRetries: number; baseDelayMs: number }
+  options: {
+    maxRetries: number;
+    baseDelayMs: number;
+    onRetry?: (attempt: number, waitMs: number, details: GeminiErrorDetails) => Promise<void> | void;
+  }
 ): Promise<T> {
   let attempt = 0;
   while (true) {
@@ -62,9 +183,17 @@ export async function withBackoffRetry<T>(
       if (attempt >= options.maxRetries || !isRateLimitOrTransientError(err)) {
         throw err;
       }
-      const jitterMs = Math.floor(Math.random() * 250);
-      const waitMs = options.baseDelayMs * Math.pow(2, attempt) + jitterMs;
+      const details = extractGeminiErrorDetails(err);
+      const jitterMs = Math.floor(Math.random() * 500);
+      const expDelayMs = options.baseDelayMs * Math.pow(2, attempt);
+      const waitMs =
+        details.retryAfterMs !== null
+          ? Math.min(Math.max(details.retryAfterMs, 500) + jitterMs, 60_000)
+          : Math.min(expDelayMs + jitterMs, 60_000);
       attempt += 1;
+      if (options.onRetry) {
+        await options.onRetry(attempt, waitMs, details);
+      }
       await delay(waitMs);
     }
   }

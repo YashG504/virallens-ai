@@ -52,10 +52,10 @@ Copy `.env.example` to `.env` at the repository root and configure your values:
 | `SESSION_TTL_DAYS` | `7` | Session lifetime in days |
 | `UPLOAD_DIR` | `./uploads` (`/app/uploads` in Docker) | Directory for per-user uploaded source files |
 | `GEMINI_API_KEY` | *(required)* | Google Gemini API key for embeddings, PDF parsing, query rewriting, and generation |
-| `GEMINI_GENERATION_MODEL` | `gemini-2.5-flash` | Gemini model used for PDF transcription, query rewriting, and grounded Q&A |
-| `GEMINI_EMBEDDING_MODEL` | `text-embedding-004` | Gemini model used for document and query embeddings |
+| `GEMINI_GENERATION_MODEL` | `gemini-3.5-flash-lite` | Gemini model used for PDF transcription, query rewriting, and grounded Q&A |
+| `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-001` | Gemini model used for document and query embeddings |
 | `EMBEDDING_DIM` | `768` | Vector dimension stored in `chunks.embedding` |
-| `RETRIEVAL_MIN_SIMILARITY` | `0.7` | Minimum best cosine similarity (`1 - distance`) required before refusing |
+| `RETRIEVAL_MIN_SIMILARITY` | `0.5` | Minimum best cosine similarity (`1 - distance`) required before refusing |
 
 ---
 

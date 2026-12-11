@@ -43,7 +43,10 @@ const documentSchema = z.object({
   status: z.enum(["uploaded", "processing", "ready", "failed"]),
   errorMessage: z.string().nullable(),
   currentVersionId: z.string().nullable(),
+  versionNumber: z.number().nullable(),
+  pageCount: z.number().nullable(),
   summary: z.string().nullable(),
+  keyTopics: z.array(z.string()).nullable(),
   suggestedQuestions: z.array(z.string()).nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -236,6 +239,23 @@ export async function replaceDocumentVersion(
     document: data.document,
     deduplicated: Boolean(data.deduplicated),
   };
+}
+
+export async function retryDocument(documentId: string): Promise<DocumentDto> {
+  const data: DocumentResponse = await requestJson(
+    `/documents/${encodeURIComponent(documentId)}/retry`,
+    documentResponseSchema,
+    { method: "POST" }
+  );
+  return data.document;
+}
+
+export async function deleteDocument(documentId: string): Promise<void> {
+  await requestJson(
+    `/documents/${encodeURIComponent(documentId)}`,
+    okResponseSchema,
+    { method: "DELETE" }
+  );
 }
 
 const chatSchema = z.object({
